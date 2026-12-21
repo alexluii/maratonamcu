@@ -1292,6 +1292,9 @@ function snSet(o){try{localStorage.setItem("mcu-sent2-"+(S.me&&S.me.i),JSON.stri
 function fnUrl(to,from){return DB_URL.replace(/\/+$/,"")+"/friendNote/"+to+(from?"/"+from:"")+".json"}
 function frUrl(id,f){return DB_URL.replace(/\/+$/,"")+"/friends/"+(id||"")+(f?"/"+f:"")+".json"}
 function fqUrl(id,f){return DB_URL.replace(/\/+$/,"")+"/friendReq/"+(id||"")+(f?"/"+f:"")+".json"}
+function rootUrl(){return DB_URL.replace(/\/+$/,"")+"/.json"}
+/* aggiornamento multi-percorso: o si scrivono TUTTI i punti insieme, o nessuno. Serve per le amicizie: prima scrivevamo "lei è mia amica" e poi, in una richiesta separata, "io sono suo amico" — se la rete cadeva proprio in mezzo (capita "ogni tanto"), restava un'amicizia a metà, visibile solo da un lato finché non si ricaricava la pagina */
+function patchJ(u,v){return fetch(u,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(v)}).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.json()})}
 function isFr(id){return FRLEG||isAdmin()||(FRO===S.me.i&&!!FR&&!!FR[id])}
 var FSEL="",FQT="";
 function frCount(){return Object.keys(FRQ||{}).length+Object.keys(FRN||{}).length}
@@ -1338,8 +1341,8 @@ function frSend(name){
     if(FRQ[id])return frAccept(id).then(function(){return"acc"});
     return getJ(pubUrl(id)).catch(function(){return null}).then(function(pb){
       if(pb===true){
-        var tn=(lastAll[id]&&lastAll[id].n)||nm.toLowerCase();
-        return putJ(frUrl(me,id),tn).then(function(){return putJ(frUrl(id,me),S.me.n)}).then(function(){return putJ(fnUrl(id,me),{n:S.me.n,t:Date.now()}).catch(function(){})}).then(function(){FR=FR||{};FR[id]=tn;frSig=null;pull(true);return"added"});
+        var tn=(lastAll[id]&&lastAll[id].n)||nm.toLowerCase(),upd0={};upd0["friends/"+me+"/"+id]=tn;upd0["friends/"+id+"/"+me]=S.me.n;
+        return patchJ(rootUrl(),upd0).then(function(){return putJ(fnUrl(id,me),{n:S.me.n,t:Date.now()}).catch(function(){})}).then(function(){FR=FR||{};FR[id]=tn;frSig=null;pull(true);return"added"});
       }
       if(FSENT[id])throw new Error("freq");
       return putJ(fqUrl(id,me),{n:S.me.n,t:Date.now()}).then(function(){
@@ -1351,14 +1354,19 @@ function frSend(name){
 }
 function frAccept(id){
   var me=S.me.i,n=(FRQ[id]&&FRQ[id].n)||(lastAll[id]&&lastAll[id].n)||"?";nhAdd("acc",n);
-  return putJ(frUrl(me,id),n).then(function(){return putJ(frUrl(id,me),S.me.n)}).then(function(){return delJ(fqUrl(me,id))}).then(function(){delJ(fsUrl(id,me)).catch(function(){});
+  var upd={};upd["friends/"+me+"/"+id]=n;upd["friends/"+id+"/"+me]=S.me.n;upd["friendReq/"+me+"/"+id]=null;upd["friendSent/"+id+"/"+me]=null;
+  return patchJ(rootUrl(),upd).then(function(){
     FR=FR||{};FR[id]=n;delete FRQ[id];frSig=null;updBadge();renderFriends();pull(true);
   });
 }
-function frReject(id){nhAdd("rej",(FRQ[id]&&FRQ[id].n)||"?");return delJ(fqUrl(S.me.i,id)).then(function(){delJ(fsUrl(id,S.me.i)).catch(function(){});delete FRQ[id];frSig=null;updBadge();renderFriends()})}
+function frReject(id){
+  nhAdd("rej",(FRQ[id]&&FRQ[id].n)||"?");
+  var me=S.me.i,upd={};upd["friendReq/"+me+"/"+id]=null;upd["friendSent/"+id+"/"+me]=null;
+  return patchJ(rootUrl(),upd).then(function(){delete FRQ[id];frSig=null;updBadge();renderFriends()});
+}
 function frRemove(id){
-  var me=S.me.i;
-  return Promise.all([delJ(frUrl(me,id)),delJ(frUrl(id,me))]).then(function(){if(FR)delete FR[id];delete S.f[id];frSig=null;save(false);drawList()});
+  var me=S.me.i,upd={};upd["friends/"+me+"/"+id]=null;upd["friends/"+id+"/"+me]=null;
+  return patchJ(rootUrl(),upd).then(function(){if(FR)delete FR[id];delete S.f[id];frSig=null;save(false);drawList()});
 }
 function adminRenameUser(id,old,nn){
   nn=cn(String(nn).replace(/^@+/,""));if(!nn||!validName(nn))return Promise.reject(new Error("badname"));
